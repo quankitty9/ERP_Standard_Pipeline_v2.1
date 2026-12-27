@@ -1,0 +1,28 @@
+# Virtual environments & caches
+.venv/
+.venv_*/
+.mplconfig/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller build outputs & local zip packages
+build/
+dist/
+*.zip
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+
+# Raw EEG data (keep only template & drop-zone instructions; NEVER commit subject .bdf/.set/.fif!)
+data/*
+!data/clinical_scales_TEMPLATE.csv
+!data/README_PUT_BDF_HERE.txt
+
+# Intermediate binary EEG & local subject reports
+preprocessed/*
+!preprocessed/.gitkeep
+reports/*
+!reports/.gitkeep

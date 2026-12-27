@@ -1,0 +1,12 @@
+mne>=1.8.0
+pymatreader>=1.0.0
+numpy>=2.0.0
+scipy>=1.13.0
+pandas>=2.2.0
+matplotlib>=3.9.0
+scikit-learn>=1.5.0
+python-picard>=0.8.0
+mne-icalabel>=0.7.0
+onnxruntime>=1.19.0
+mne-qt-browser>=0.6.0
+pyqt6>=6.7.0

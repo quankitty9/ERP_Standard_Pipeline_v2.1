@@ -1,0 +1,110 @@
+name: Build Windows Offline EEG-ERP EXE Workbench
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+          cache: "pip"
+
+      - name: Install pipeline dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt "pyinstaller>=6.10.0"
+
+      - name: Freeze `--onedir` Offline EXE via PyInstaller
+        run: |
+          python -m PyInstaller --noconfirm --clean EEG_ERP_Workbench.spec
+
+      - name: Assemble Collaborator Release Folder & Offline VC++ Redistributable
+        shell: pwsh
+        run: |
+          $out = "dist/EEG_ERP_Workbench_Win64"
+          New-Item -ItemType Directory -Force -Path "$out/data", "$out/reports", "$out/preprocessed", "$out/scripts", "$out/tools" | Out-Null
+          Copy-Item "scripts/*.py" "$out/scripts/" -Force
+          Copy-Item "run_erp_pipeline.bat", "run_eeg_pipeline.bat", "run_workbench_gui.bat", "COLLABORATOR_HANDOFF_GUIDE.md", "README.md" "$out/" -Force
+          if (Test-Path "TUTORIAL_EEGLAB_TO_PYTHON.md") {
+            Copy-Item "TUTORIAL_EEGLAB_TO_PYTHON.md" "$out/" -Force
+          }
+          if (Test-Path "data/clinical_scales_TEMPLATE.csv") {
+            Copy-Item "data/clinical_scales_TEMPLATE.csv" "$out/data/" -Force
+          }
+          if (Test-Path "data/README_PUT_BDF_HERE.txt") {
+            Copy-Item "data/README_PUT_BDF_HERE.txt" "$out/data/" -Force
+          }
+          @"
+          ============================================================================
+          🧠 正念戒烟与 MBSR 脑电 (ERP + rsEEG) 标准化一键工作台 (Windows 离线免安装版)
+          ============================================================================
+          ✅ 内置完整 Python 3.11 + MNE + Picard ICA + ICLabel 引擎，无需配置任何环境，离线可用！
+
+          【三步傻瓜式操作】：
+          1. 将脑电批次文件夹拖入 data/ 文件夹（注意：请勿移动或删除 _internal/ 文件夹）；
+          2. 双击运行「脑电标准化处理工作台.exe」，点击「🚀 一键开始自动处理」；
+          3. 处理完毕后点击底部绿色按钮「📦 一键生成轻量 reports.zip 回传包」发给项目负责人即可！
+          ============================================================================
+          "@ | Out-File -FilePath "$out/Windows免安装一键操作说明_必读.txt" -Encoding utf8
+
+          try {
+            Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "$out/tools/vc_redist.x64.exe" -TimeoutSec 60
+          } catch {
+            Write-Warning "Optional vc_redist download skipped: $_"
+          }
+
+      - name: Smoke-test Frozen EXE Headless Self-Check & CLI Dispatch on Windows Runner
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exePath = Resolve-Path "dist/EEG_ERP_Workbench_Win64/脑电标准化处理工作台.exe"
+          $p1 = Start-Process -FilePath $exePath -ArgumentList "--self-test" -NoNewWindow -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "GUI self-test failed with exit code $($p1.ExitCode)" }
+
+          $p2 = Start-Process -FilePath $exePath -ArgumentList "--run-cli","preprocess_pipeline","--help" -NoNewWindow -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "CLI dispatch preprocess_pipeline failed with exit code $($p2.ExitCode)" }
+
+          $p3 = Start-Process -FilePath $exePath -ArgumentList "--run-cli","erp_preprocess_pipeline","--help" -NoNewWindow -Wait -PassThru
+          if ($p3.ExitCode -ne 0) { throw "CLI dispatch erp_preprocess_pipeline failed with exit code $($p3.ExitCode)" }
+
+      - name: Create UTF-8 ZIP Package (`EEG_ERP_Workbench_Win64_Offline.zip`)
+        shell: pwsh
+        run: |
+          7z a -tzip -mx=5 -mcu=on "dist/EEG_ERP_Workbench_Win64_Offline.zip" "./dist/EEG_ERP_Workbench_Win64"
+          if ($LASTEXITCODE -ne 0) { throw "7z archive creation failed" }
+          Get-Item "dist/EEG_ERP_Workbench_Win64_Offline.zip" | Format-List Name, Length
+
+      - name: Upload Windows Offline ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EEG_ERP_Workbench_Win64_Offline
+          path: dist/EEG_ERP_Workbench_Win64_Offline.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag (`v*`)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/EEG_ERP_Workbench_Win64_Offline.zip
+          generate_release_notes: true
+          body: |
+            ### 🧠 正念戒烟 & MBSR 脑电 (`ERP` + `rsEEG`) 标准化可视化工作台 — Windows 免安装离线版
+            - **零环境配置、离线可用**：已内置完整 Python 3.11 + MNE-Python + Picard ICA + ICLabel (`.onnx`) + PyQt6 交互波形引擎，附带微软官方 `vc_redist.x64.exe` 离线运行库兜底。
+            - **使用方式**：下载下方 `EEG_ERP_Workbench_Win64_Offline.zip` 解压到任意文件夹，将数据拖入 `data/`，双击 **`脑电标准化处理工作台.exe`** 即可运行。
