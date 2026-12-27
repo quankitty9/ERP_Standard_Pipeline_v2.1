@@ -181,3 +181,39 @@ coll = COLLECT(
     upx=False,
     name="EEG_ERP_Workbench_Win64",
 )
+
+# Post-COLLECT Deterministic Asset Guarantee:
+# PyInstaller 6.20+ / pyinstaller-hooks-contrib can filter package subdirectories out of `a.datas` TOC.
+# Copy any missing non-code assets (.elc/.tsv/.mat montages, .onnx ICLabel models, .pyi stubs, UI assets)
+# directly into `dist/EEG_ERP_Workbench_Win64/_internal/` and assert critical EEG assets exist on disk!
+import shutil as _shutil
+
+_INTERNAL_DIR = Path(DISTPATH).resolve() / "EEG_ERP_Workbench_Win64" / "_internal"
+if _INTERNAL_DIR.is_dir():
+    _SKIP_POST_EXTS = {".py", ".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll", ".pt"}
+    _copied_post = 0
+    for _pkg_name in ("mne", "mne_icalabel", "mne_qt_browser", "qdarkstyle", "pyqtgraph"):
+        try:
+            _m = _importlib.import_module(_pkg_name)
+            _src_root = Path(_m.__file__).resolve().parent
+            for _src_f in _src_root.rglob("*"):
+                if not _src_f.is_file() or "__pycache__" in _src_f.parts:
+                    continue
+                if _src_f.suffix.lower() in _SKIP_POST_EXTS:
+                    continue
+                _dst_f = _INTERNAL_DIR / _pkg_name / _src_f.relative_to(_src_root)
+                if not _dst_f.is_file():
+                    _dst_f.parent.mkdir(parents=True, exist_ok=True)
+                    _shutil.copy2(_src_f, _dst_f)
+                    _copied_post += 1
+        except Exception as _e:
+            print(f"[WARN] Post-COLLECT sync for {_pkg_name}: {_e}")
+    print(f"[POST-COLLECT] Guaranteed package runtime assets (copied {_copied_post} missing files into _internal/)")
+    for _must_exist in (
+        _INTERNAL_DIR / "mne" / "__init__.pyi",
+        _INTERNAL_DIR / "mne" / "channels" / "data" / "montages" / "colin27_1020.elc",
+        _INTERNAL_DIR / "mne_icalabel" / "iclabel" / "network" / "assets" / "ICLabelNet.onnx",
+    ):
+        if not _must_exist.is_file():
+            raise FileNotFoundError(f"Critical frozen EEG asset missing after COLLECT: {_must_exist}")
+
