@@ -231,7 +231,7 @@ def create_collaborator_reports_zip(project_root: Path, out_zip_path: Optional[P
     return out_zip_path, len(files_to_pack), round(size_mb, 2)
 
 
-def launch_gui_workbench(self_test: bool = False) -> int:
+def launch_gui_workbench(self_test: bool = False, self_test_out: str = "") -> int:
     from PyQt6.QtCore import Qt, QProcess, QProcessEnvironment, QTimer
     from PyQt6.QtGui import QColor, QFont, QTextCursor
     from PyQt6.QtWidgets import (
@@ -1065,18 +1065,51 @@ def launch_gui_workbench(self_test: bool = False) -> int:
     win.show()
 
     if self_test:
+        hc_res = run_offline_health_check(PROJECT_ROOT)
+        summary = {
+            "status": "ok" if hc_res["all_ok"] else "error",
+            "batches_discovered": len(win.batches_cache),
+            "qc_rows": win.qc_table.rowCount(),
+            "health_check": hc_res,
+        }
+        if self_test_out:
+            out_p = Path(self_test_out).resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[GUI SELF-TEST] Window initialized OK | Batches discovered: {len(win.batches_cache)} | Flagged rows: {win.qc_table.rowCount()}")
-        QTimer.singleShot(250, app.quit)
+        if not hc_res["all_ok"]:
+            return 1
+
+        def _finish_self_test() -> None:
+            win.close()
+            app.quit()
+
+        QTimer.singleShot(250, _finish_self_test)
 
     return app.exec()
 
 
 def main() -> int:
-    if len(sys.argv) >= 3 and sys.argv[1] == "--run-cli":
-        return dispatch_cli_subcommand(sys.argv[2], sys.argv[3:])
+    try:
+        if len(sys.argv) >= 3 and sys.argv[1] == "--run-cli":
+            return dispatch_cli_subcommand(sys.argv[2], sys.argv[3:])
 
-    is_self_test = "--self-test" in sys.argv
-    return launch_gui_workbench(self_test=is_self_test)
+        is_self_test = "--self-test" in sys.argv
+        self_test_out = ""
+        if "--self-test-out" in sys.argv:
+            idx = sys.argv.index("--self-test-out")
+            if idx + 1 < len(sys.argv):
+                self_test_out = sys.argv[idx + 1]
+        return launch_gui_workbench(self_test=is_self_test, self_test_out=self_test_out)
+    except Exception:
+        import traceback
+        err_log = PROJECT_ROOT / "workbench_startup_error.log"
+        try:
+            err_log.write_text(traceback.format_exc(), encoding="utf-8")
+        except Exception:
+            pass
+        traceback.print_exc()
+        return 1
 
 
 if __name__ == "__main__":

@@ -5,15 +5,11 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
-
-permissions:
-  contents: write
 
 jobs:
   build-windows-exe:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -69,20 +65,47 @@ jobs:
             Write-Warning "Optional vc_redist download skipped: $_"
           }
 
-      - name: Smoke-test Frozen EXE Headless Self-Check & CLI Dispatch on Windows Runner
+      - name: Smoke-test Frozen Windows GUI EXE & Offline Health Check
         shell: pwsh
-        env:
-          QT_QPA_PLATFORM: offscreen
+        timeout-minutes: 3
         run: |
-          $exePath = Resolve-Path "dist/EEG_ERP_Workbench_Win64/脑电标准化处理工作台.exe"
-          $p1 = Start-Process -FilePath $exePath -ArgumentList "--self-test" -NoNewWindow -Wait -PassThru
-          if ($p1.ExitCode -ne 0) { throw "GUI self-test failed with exit code $($p1.ExitCode)" }
+          $exePath = (Resolve-Path "dist/EEG_ERP_Workbench_Win64/脑电标准化处理工作台.exe").Path
+          $jsonOut = Join-Path (Resolve-Path "dist").Path "selftest_result.json"
 
-          $p2 = Start-Process -FilePath $exePath -ArgumentList "--run-cli","preprocess_pipeline","--help" -NoNewWindow -Wait -PassThru
-          if ($p2.ExitCode -ne 0) { throw "CLI dispatch preprocess_pipeline failed with exit code $($p2.ExitCode)" }
+          $p1 = Start-Process -FilePath $exePath -ArgumentList @("--self-test", "--self-test-out", $jsonOut) -PassThru
+          if (-not $p1.WaitForExit(60000)) {
+            $p1.Kill()
+            throw "Frozen GUI self-test timed out after 60s!"
+          }
+          $errLog = "dist/EEG_ERP_Workbench_Win64/workbench_startup_error.log"
+          if (Test-Path $errLog) {
+            Get-Content $errLog
+            Remove-Item $errLog -Force
+          }
+          if ($p1.ExitCode -ne 0 -or -not (Test-Path $jsonOut)) {
+            throw "Frozen GUI self-test failed with exit code $($p1.ExitCode)"
+          }
+          Write-Host "=== Frozen EXE Offline Health Check Result ==="
+          Get-Content $jsonOut -Encoding utf8
+          Remove-Item $jsonOut -Force
 
-          $p3 = Start-Process -FilePath $exePath -ArgumentList "--run-cli","erp_preprocess_pipeline","--help" -NoNewWindow -Wait -PassThru
-          if ($p3.ExitCode -ne 0) { throw "CLI dispatch erp_preprocess_pipeline failed with exit code $($p3.ExitCode)" }
+          $p2 = Start-Process -FilePath $exePath -ArgumentList @("--run-cli", "preprocess_pipeline", "--help") -PassThru
+          if (-not $p2.WaitForExit(30000)) {
+            $p2.Kill()
+            throw "CLI dispatch preprocess_pipeline timed out!"
+          }
+          if ($p2.ExitCode -ne 0) {
+            throw "CLI dispatch preprocess_pipeline failed with exit code $($p2.ExitCode)"
+          }
+
+          $p3 = Start-Process -FilePath $exePath -ArgumentList @("--run-cli", "erp_preprocess_pipeline", "--help") -PassThru
+          if (-not $p3.WaitForExit(30000)) {
+            $p3.Kill()
+            throw "CLI dispatch erp_preprocess_pipeline timed out!"
+          }
+          if ($p3.ExitCode -ne 0) {
+            throw "CLI dispatch erp_preprocess_pipeline failed with exit code $($p3.ExitCode)"
+          }
 
       - name: Create UTF-8 ZIP Package (`EEG_ERP_Workbench_Win64_Offline.zip`)
         shell: pwsh
@@ -91,20 +114,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "7z archive creation failed" }
           Get-Item "dist/EEG_ERP_Workbench_Win64_Offline.zip" | Format-List Name, Length
 
-      - name: Upload Windows Offline ZIP Artifact
+      - name: Upload Internal Beta ZIP to Actions Artifacts (No Public Release)
         uses: actions/upload-artifact@v4
         with:
-          name: EEG_ERP_Workbench_Win64_Offline
+          name: EEG_ERP_Workbench_Win64_Offline_Beta
           path: dist/EEG_ERP_Workbench_Win64_Offline.zip
           retention-days: 30
-
-      - name: Publish GitHub Release on Tag (`v*`)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/EEG_ERP_Workbench_Win64_Offline.zip
-          generate_release_notes: true
-          body: |
-            ### 🧠 正念戒烟 & MBSR 脑电 (`ERP` + `rsEEG`) 标准化可视化工作台 — Windows 免安装离线版
-            - **零环境配置、离线可用**：已内置完整 Python 3.11 + MNE-Python + Picard ICA + ICLabel (`.onnx`) + PyQt6 交互波形引擎，附带微软官方 `vc_redist.x64.exe` 离线运行库兜底。
-            - **使用方式**：下载下方 `EEG_ERP_Workbench_Win64_Offline.zip` 解压到任意文件夹，将数据拖入 `data/`，双击 **`脑电标准化处理工作台.exe`** 即可运行。
