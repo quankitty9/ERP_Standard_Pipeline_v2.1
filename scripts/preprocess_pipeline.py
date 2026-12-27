@@ -56,19 +56,36 @@ plt.rcParams["axes.unicode_minus"] = False
 
 SUPPORTED_EXTENSIONS = (".set", ".fif", ".vhdr", ".edf", ".bdf", ".cnt")
 COMPANION_EXTENSIONS = (".fdt", ".vmrk", ".eeg")
-SYSTEM_DIRS = {"data", "reports", "preprocessed", "scripts", "r_rct_pipeline", "outputs", "docs", "__pycache__"}
+SYSTEM_DIRS = {
+    "_internal",
+    "tools",
+    "build",
+    "dist",
+    "data",
+    "reports",
+    "preprocessed",
+    "scripts",
+    "r_rct_pipeline",
+    "outputs",
+    "docs",
+    "__pycache__",
+}
 
 
 def auto_ingest_root_drops(project_root: Path, data_root: Path) -> List[str]:
     """
     If collaborators drag-and-drop a folder or EEG files directly into workspace root
     instead of `data/`, automatically move them cleanly into `data/<folder_name>/`.
+    Never touches PyInstaller `_internal/` (`sys._MEIPASS`) or system/toolkit directories!
     """
     data_root.mkdir(parents=True, exist_ok=True)
     moved_notices: List[str] = []
+    meipass_dir = Path(getattr(sys, "_MEIPASS")).resolve() if getattr(sys, "_MEIPASS", None) else None
 
     for entry in sorted(project_root.iterdir()):
-        if entry.name.startswith(".") or entry.name in SYSTEM_DIRS:
+        if entry.name.startswith((".", "_")) or entry.name in SYSTEM_DIRS:
+            continue
+        if meipass_dir is not None and entry.resolve() == meipass_dir:
             continue
         if entry.is_dir():
             # Check if directory contains any EEG file
@@ -106,7 +123,21 @@ def discover_batches(
     - If `input_dir` itself directly contains EEG files (or is a single batch folder),
       uses `input_dir.name` for those direct files.
     """
-    skip_dirs = {".venv", ".mplconfig", ".vscode", ".git", "scripts", "reports", "preprocessed", "outputs", "__pycache__"}
+    skip_dirs = {
+        "_internal",
+        "tools",
+        "build",
+        "dist",
+        ".venv",
+        ".mplconfig",
+        ".vscode",
+        ".git",
+        "scripts",
+        "reports",
+        "preprocessed",
+        "outputs",
+        "__pycache__",
+    }
     batches_map: Dict[str, List[Path]] = {}
 
     if not input_dir.exists():
