@@ -66,10 +66,26 @@ for sub_pkg in ("scipy", "sklearn", "pymatreader", "xmltodict", "h5py"):
     except Exception:
         pass
 
-# Explicitly walk `.pyi` stub files for `lazy_loader.attach_stub` (`mne/__init__.pyi`, etc.)
-# because PyInstaller's default `PY_IGNORE_EXTENSIONS` skips `.pyi` in `collect_data_files()`!
+# Explicitly collect ALL non-code assets (.elc/.tsv/.mat montages, .onnx ICLabel weights,
+# .pyi lazy_loader stubs, icons, stylesheets, HTML templates) directly from package directories
+# so PyInstaller hook filters can never omit runtime data assets!
 import importlib as _importlib
-for _stub_pkg in ("mne", "scipy", "sklearn"):
+
+_SKIP_CODE_EXTS = {".py", ".pyc", ".pyo", ".pyd", ".so", ".dylib", ".dll"}
+for _asset_pkg in ("mne", "mne_icalabel", "mne_qt_browser", "qdarkstyle", "pyqtgraph"):
+    try:
+        _mod = _importlib.import_module(_asset_pkg)
+        _pkg_root = Path(_mod.__file__).resolve().parent
+        for _f in _pkg_root.rglob("*"):
+            if not _f.is_file() or "__pycache__" in _f.parts or _f.suffix.lower() in _SKIP_CODE_EXTS:
+                continue
+            _rel_parent = _f.relative_to(_pkg_root).parent
+            _dest_dir = str(Path(_asset_pkg) / _rel_parent) if str(_rel_parent) != "." else _asset_pkg
+            datas.append((str(_f), _dest_dir))
+    except Exception as _exc:
+        print(f"[WARN] asset collection for {_asset_pkg}: {_exc}")
+
+for _stub_pkg in ("scipy", "sklearn"):
     try:
         _mod = _importlib.import_module(_stub_pkg)
         _pkg_root = Path(_mod.__file__).resolve().parent
@@ -104,6 +120,7 @@ for meta_pkg in (
 
 # Also bundle `scripts/*.py` inside `_internal/scripts` as fallback when external hot-patch `scripts/` is absent
 datas += [(str(SCRIPTS_DIR), "scripts")]
+datas = list(dict.fromkeys(datas))
 
 # Strictly exclude competing Qt bindings & heavyweight unused ML/notebook frameworks
 excludes = [
