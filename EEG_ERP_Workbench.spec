@@ -35,7 +35,6 @@ hiddenimports = [
     "analyze_erp_features",
     "review_flagged_eeg",
     "scipy._cyutility",
-    "scipy.special._cdflib",
     "scipy.sparse.csgraph._validation",
     "sklearn.utils._typedefs",
     "sklearn.utils._heap",
@@ -67,12 +66,19 @@ for sub_pkg in ("scipy", "sklearn", "pymatreader", "xmltodict", "h5py"):
     except Exception:
         pass
 
-# Ensure lazy_loader `.pyi` type stubs in scipy/sklearn (if any) are preserved
-for stub_pkg in ("scipy", "sklearn"):
+# Explicitly walk `.pyi` stub files for `lazy_loader.attach_stub` (`mne/__init__.pyi`, etc.)
+# because PyInstaller's default `PY_IGNORE_EXTENSIONS` skips `.pyi` in `collect_data_files()`!
+import importlib as _importlib
+for _stub_pkg in ("mne", "scipy", "sklearn"):
     try:
-        datas += collect_data_files(stub_pkg, includes=["**/*.pyi"])
-    except Exception:
-        pass
+        _mod = _importlib.import_module(_stub_pkg)
+        _pkg_root = Path(_mod.__file__).resolve().parent
+        for _pyi_f in _pkg_root.rglob("*.pyi"):
+            _rel_parent = _pyi_f.relative_to(_pkg_root).parent
+            _dest_dir = str(Path(_stub_pkg) / _rel_parent) if str(_rel_parent) != "." else _stub_pkg
+            datas.append((str(_pyi_f), _dest_dir))
+    except Exception as _exc:
+        print(f"[WARN] .pyi stub collection for {_stub_pkg}: {_exc}")
 
 # Copy importlib.metadata dist-info required at runtime by MNE / lazy_loader / ICLabel
 for meta_pkg in (

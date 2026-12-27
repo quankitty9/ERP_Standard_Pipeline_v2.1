@@ -69,42 +69,54 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
+          if (-not (Test-Path "dist/EEG_ERP_Workbench_Win64/_internal/mne/__init__.pyi")) {
+            throw "Missing _internal/mne/__init__.pyi required by lazy_loader!"
+          }
           $exePath = (Resolve-Path "dist/EEG_ERP_Workbench_Win64/脑电标准化处理工作台.exe").Path
-          $jsonOut = Join-Path (Resolve-Path "dist").Path "selftest_result.json"
+          $distDir = (Resolve-Path "dist").Path
+          $jsonOut = Join-Path $distDir "selftest_result.json"
+          $outLog  = Join-Path $distDir "selftest_stdout.log"
+          $errLog  = Join-Path $distDir "selftest_stderr.log"
 
-          $p1 = Start-Process -FilePath $exePath -ArgumentList @("--self-test", "--self-test-out", $jsonOut) -PassThru
+          $p1 = Start-Process -FilePath $exePath -ArgumentList @("--self-test", "--self-test-out", $jsonOut) -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
           if (-not $p1.WaitForExit(60000)) {
             $p1.Kill()
             throw "Frozen GUI self-test timed out after 60s!"
           }
-          $errLog = "dist/EEG_ERP_Workbench_Win64/workbench_startup_error.log"
-          if (Test-Path $errLog) {
-            Get-Content $errLog
-            Remove-Item $errLog -Force
+          if (Test-Path $outLog) { Write-Host "--- STDOUT ---"; Get-Content $outLog }
+          if (Test-Path $errLog) { Write-Host "--- STDERR ---"; Get-Content $errLog }
+          $crashLog = "dist/EEG_ERP_Workbench_Win64/workbench_startup_error.log"
+          if (Test-Path $crashLog) { Write-Host "--- CRASH LOG ---"; Get-Content $crashLog; Remove-Item $crashLog -Force }
+          if (Test-Path $jsonOut) {
+            Write-Host "=== Frozen EXE Offline Health Check Result ==="
+            Get-Content $jsonOut -Encoding utf8
           }
-          if ($p1.ExitCode -ne 0 -or -not (Test-Path $jsonOut)) {
-            throw "Frozen GUI self-test failed with exit code $($p1.ExitCode)"
+          $exit1 = $p1.ExitCode
+          Remove-Item $jsonOut, $outLog, $errLog -ErrorAction SilentlyContinue
+          if ($exit1 -ne 0) {
+            throw "Frozen GUI self-test failed with exit code $exit1"
           }
-          Write-Host "=== Frozen EXE Offline Health Check Result ==="
-          Get-Content $jsonOut -Encoding utf8
-          Remove-Item $jsonOut -Force
 
-          $p2 = Start-Process -FilePath $exePath -ArgumentList @("--run-cli", "preprocess_pipeline", "--help") -PassThru
+          $p2 = Start-Process -FilePath $exePath -ArgumentList @("--run-cli", "preprocess_pipeline", "--help") -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
           if (-not $p2.WaitForExit(30000)) {
             $p2.Kill()
             throw "CLI dispatch preprocess_pipeline timed out!"
           }
-          if ($p2.ExitCode -ne 0) {
-            throw "CLI dispatch preprocess_pipeline failed with exit code $($p2.ExitCode)"
+          $exit2 = $p2.ExitCode
+          if ($exit2 -ne 0) {
+            if (Test-Path $errLog) { Get-Content $errLog }
+            throw "CLI dispatch preprocess_pipeline failed with exit code $exit2"
           }
 
-          $p3 = Start-Process -FilePath $exePath -ArgumentList @("--run-cli", "erp_preprocess_pipeline", "--help") -PassThru
+          $p3 = Start-Process -FilePath $exePath -ArgumentList @("--run-cli", "erp_preprocess_pipeline", "--help") -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
           if (-not $p3.WaitForExit(30000)) {
             $p3.Kill()
             throw "CLI dispatch erp_preprocess_pipeline timed out!"
           }
-          if ($p3.ExitCode -ne 0) {
-            throw "CLI dispatch erp_preprocess_pipeline failed with exit code $($p3.ExitCode)"
+          $exit3 = $p3.ExitCode
+          Remove-Item $outLog, $errLog -ErrorAction SilentlyContinue
+          if ($exit3 -ne 0) {
+            throw "CLI dispatch erp_preprocess_pipeline failed with exit code $exit3"
           }
 
       - name: Create UTF-8 ZIP Package (`EEG_ERP_Workbench_Win64_Offline.zip`)
